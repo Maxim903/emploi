@@ -67,7 +67,7 @@ class Offer:
         if self.salary_min is not None and not self.salary_currency:
             self.salary_currency = "EUR"
 
-        self.contract_type = self.contract_type or nz.classify_contract(self.title) or nz.classify_contract(self.description)
+        self.contract_type = self.contract_type or nz.classify_contract(self.title) or nz.classify_contract(self.description, strict=True)
         self.work_time = self.work_time or nz.classify_work_time(text_blob)
         self.remote_policy = self.remote_policy or nz.classify_remote(text_blob)
         self.seniority = self.seniority or nz.classify_seniority(self.title, self.experience_years_min)

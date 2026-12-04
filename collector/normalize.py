@@ -238,9 +238,24 @@ def parse_salary(text: Optional[str]):
 # --------------------------------------------------------------------------- #
 # Classification
 # --------------------------------------------------------------------------- #
-def classify_contract(*texts: Optional[str]) -> Optional[str]:
+_STRICT_CONTRACT_RULES = [  # descriptions : seulement des mentions explicites
+    ("alternance", r"\balternance\b|apprentissage|contrat de professionnalisation|\bapprenti(e)?\b"),
+    ("stage", r"convention de stage|\bstage (de|d'une duree|conventionne|de fin d'etudes)|\bstagiaire\b|\binternship\b"),
+    ("interim", r"\binterim\b|\binterimaire\b|travail temporaire"),
+    ("CDD", r"\bcdd\b|duree determinee"),
+    ("CDI", r"\bcdi\b|duree indeterminee"),
+]
+
+
+def classify_contract(*texts: Optional[str], strict: bool = False) -> Optional[str]:
+    """strict=True pour les longues descriptions (évite « at this stage », « contractor »...)."""
     t = strip_accents(" ".join(x for x in texts if x)).lower()
     if not t:
+        return None
+    if strict:
+        for label, pattern in _STRICT_CONTRACT_RULES:
+            if re.search(pattern, t):
+                return label
         return None
     rules = [
         ("alternance", r"alternan|apprenti|professionnalisation|work[- ]study|apprenticeship"),
@@ -282,7 +297,7 @@ def classify_seniority(title: Optional[str], years_min: Optional[float] = None) 
         return "intern"
     if re.search(r"directeur|directrice|director|head of|chief|\bvp\b|\bdg\b|\bcxo\b|\bc[a-z]o\b", t):
         return "executive"
-    if re.search(r"\blead\b|principal|\bstaff\b|manager|responsable", t):
+    if re.search(r"\blead\b|\bprincipal\b|\bstaff\b|\bresponsable\b|engineering manager|team manager|chef d.equipe", t):
         return "lead"
     if re.search(r"senior|\bsr\b|confirme|experimente", t):
         return "senior"
@@ -308,13 +323,13 @@ _ROME_FAMILIES = [  # préfixe ROME -> famille (le plus long gagne)
 ]
 
 _KEYWORD_FAMILIES = [
-    ("juridique", r"juriste|avocat|legal|paralegal|notaire|clerc|droit|compliance|conformite|contrat|counsel|lawyer|greffier|propriete intellectuelle|dpo\b|privacy"),
-    ("data", r"\bdata\b|donnees|machine learning|\bml\b|\bia\b|\bai\b|analytics|scientist|bi\b|business intelligence"),
-    ("informatique", r"developpeur|developer|devops|software|ingenieur logiciel|cloud|cyber|securite informatique|sre\b|fullstack|full stack|backend|frontend|it\b|systemes? et reseaux"),
-    ("rh", r"\brh\b|ressources humaines|human resources|recruteur|recruiter|talent acquisition|paie|payroll"),
-    ("finance_comptabilite", r"comptab|finance|financier|controleur de gestion|controller|audit|tresor|fiscal|tax\b"),
-    ("marketing", r"marketing|growth|seo|brand|communication|content"),
-    ("commercial", r"commercial|sales|business developer|account (manager|executive)|vente|vendeur"),
+    ("juridique", r"\b(juriste|avocat|legal|paralegal|notaire|clerc|droit|compliance|conformite|counsel|lawyer|greffier|propriete intellectuelle|dpo|privacy|contract manager)"),
+    ("data", r"\b(data|donnees|machine learning|ml|ia|ai|analytics|scientist|bi|business intelligence)\b"),
+    ("informatique", r"\b(developpeur|developer|devops|software|ingenieur logiciel|cloud|cyber|securite informatique|sre|fullstack|full stack|backend|frontend|it|systemes? et reseaux|engineer)\b"),
+    ("rh", r"\b(rh|ressources humaines|human resources|recruteur|recruiter|talent acquisition|paie|payroll|people partner|compensation)\b"),
+    ("finance_comptabilite", r"\b(comptab\w*|finance|financier|controleur de gestion|controller|audit\w*|tresor\w*|fiscal\w*|tax|accountant|accounting)\b"),
+    ("marketing", r"\b(marketing|growth|seo|brand|communication|content)\b"),
+    ("commercial", r"\b(commercial|sales|business developer|account (manager|executive)|vente|vendeur|customer success)\b"),
 ]
 
 
@@ -391,8 +406,39 @@ COUNTRY_NAMES = {
     "luxembourg": "LU", "canada": "CA", "germany": "DE", "allemagne": "DE", "spain": "ES",
     "espagne": "ES", "united kingdom": "GB", "royaume-uni": "GB", "uk": "GB",
     "united states": "US", "usa": "US", "etats-unis": "US", "netherlands": "NL",
-    "pays-bas": "NL", "italy": "IT", "italie": "IT", "portugal": "PT", "ireland": "IE",
+    "pays-bas": "NL", "the netherlands": "NL", "italy": "IT", "italie": "IT", "portugal": "PT",
+    "ireland": "IE", "irlande": "IE", "austria": "AT", "autriche": "AT", "poland": "PL",
+    "pologne": "PL", "sweden": "SE", "suede": "SE", "denmark": "DK", "danemark": "DK",
+    "norway": "NO", "norvege": "NO", "finland": "FI", "finlande": "FI", "india": "IN",
+    "inde": "IN", "japan": "JP", "japon": "JP", "singapore": "SG", "singapour": "SG",
+    "australia": "AU", "australie": "AU", "brazil": "BR", "bresil": "BR", "mexico": "MX",
+    "mexique": "MX", "israel": "IL", "south korea": "KR", "coree du sud": "KR", "china": "CN",
+    "chine": "CN", "united arab emirates": "AE", "uae": "AE", "emirats arabes unis": "AE",
+    "maroc": "MA", "morocco": "MA", "tunisie": "TN", "tunisia": "TN", "romania": "RO",
+    "roumanie": "RO", "czech republic": "CZ", "czechia": "CZ", "hungary": "HU", "greece": "GR",
+    "turkey": "TR", "south africa": "ZA", "argentina": "AR", "chile": "CL", "colombia": "CO",
+    "new zealand": "NZ", "hong kong": "HK", "taiwan": "TW", "philippines": "PH", "vietnam": "VN",
+    "great britain": "GB", "england": "GB", "scotland": "GB", "saudi arabia": "SA",
+    "arabie saoudite": "SA", "qatar": "QA", "egypt": "EG", "nigeria": "NG", "kenya": "KE",
 }
+_LOC_NOISE = {"remote", "hybrid", "teletravail", "on-site", "onsite", "anywhere", "worldwide"}
+
+
+def parse_location(text: Optional[str]):
+    """'Paris, France' / 'California, USA, Remote; Texas, USA, Remote' -> (ville, pays, remote?)."""
+    if not text:
+        return None, None, False
+    first = re.split(r"[;|/]| or ", text)[0]
+    parts = [p.strip() for p in first.split(",") if p.strip()]
+    remote = any(strip_accents(p).lower() in _LOC_NOISE for p in parts) or "remote" in text.lower()
+    parts = [p for p in parts if strip_accents(p).lower() not in _LOC_NOISE]
+    country = None
+    for p in reversed(parts):
+        country = country_code(p)
+        if country:
+            break
+    city = parts[0] if parts and country_code(parts[0]) is None else None
+    return city, country, remote
 
 
 def country_code(value: Optional[str]) -> Optional[str]:

@@ -27,9 +27,7 @@ log = logging.getLogger(__name__)
 
 
 def _loc_parts(text: str | None):
-    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
-    city = parts[0] if parts else None
-    country = nz.country_code(parts[-1]) if len(parts) > 1 else None
+    city, country, _ = nz.parse_location(text)
     return city, country
 
 
@@ -95,7 +93,11 @@ class ATSCollector:
 
     def parse_greenhouse(self, board, job) -> Offer:
         loc = (job.get("location") or {}).get("name")
-        city, country = _loc_parts(loc)
+        city, country, remote = nz.parse_location(loc)
+        if not country:  # repli sur l'adresse du bureau
+            office = next((o.get("location") for o in job.get("offices") or [] if o.get("location")), None)
+            o_city, country, _ = nz.parse_location(office)
+            city = city or o_city
         meta = " ".join(str(m.get("value")) for m in job.get("metadata") or [] if m.get("value"))
         return self._base(
             board,
@@ -103,7 +105,8 @@ class ATSCollector:
             url=job.get("absolute_url") or "",
             title=job.get("title") or "",
             description=nz.strip_html(job.get("content")),
-            contract_type=nz.classify_contract(meta),
+            contract_type=nz.classify_contract(meta, strict=True),
+            remote_policy="full_remote" if remote else None,
             location_raw=loc, city=city, country=country or board.get("country"),
             published_at=nz.parse_datetime(job.get("first_published") or job.get("updated_at")),
             raw=job,

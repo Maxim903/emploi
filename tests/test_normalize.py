@@ -83,3 +83,33 @@ def test_regions_and_years():
 
 def test_strip_html():
     assert nz.strip_html("&lt;p&gt;Bonjour&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Droit&lt;/li&gt;&lt;/ul&gt;") == "Bonjour\n- Droit"
+
+
+def test_strict_contract_ignores_english_noise():
+    desc = "Engage prospects at every stage of the journey. Work with contractors and early-stage startups."
+    assert nz.classify_contract(desc, strict=True) is None
+    assert nz.classify_contract("Poste en CDI basé à Lyon", strict=True) == "CDI"
+    assert nz.classify_contract("Stage de 6 mois à partir de janvier", strict=True) == "stage"
+
+
+def test_seniority_manager_is_not_lead():
+    assert nz.classify_seniority("Customer Success Manager") is None
+    assert nz.classify_seniority("Engineering Manager") == "lead"
+    assert nz.classify_seniority("Responsable juridique") == "lead"
+
+
+def test_job_family_word_boundaries():
+    assert nz.classify_job_family("Game Designer - Adventure") is None
+    assert nz.classify_job_family("Internal Auditor") == "finance_comptabilite"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Paris, France", ("Paris", "FR", False)),
+    ("Amsterdam, The Netherlands; Germany, Remote", ("Amsterdam", "NL", True)),
+    ("California, USA, Remote; Texas, USA, Remote", ("California", "US", True)),
+    ("Austria, Remote ; Germany, Remote", (None, "AT", True)),
+    ("Bangalore, India", ("Bangalore", "IN", False)),
+    ("New York", ("New York", None, False)),
+])
+def test_parse_location(text, expected):
+    assert nz.parse_location(text) == expected

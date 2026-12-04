@@ -3,6 +3,8 @@
 Inscription gratuite sur https://francetravail.io : créer une application,
 y ajouter l'API « Offres d'emploi v2 », puis récupérer client_id / client_secret.
 Variables d'environnement : FT_CLIENT_ID, FT_CLIENT_SECRET.
+Ou FT_AUTH_MODE=proxy quand un proxy ajoute lui-même l'en-tête
+« Authorization: Basic » (client_id:client_secret) sur entreprise.francetravail.fr.
 """
 from __future__ import annotations
 
@@ -41,21 +43,20 @@ class FranceTravailCollector:
         self.http = http or Http(min_interval=0.12)  # limite API : 10 appels/s
         self.client_id = os.environ.get("FT_CLIENT_ID")
         self.client_secret = os.environ.get("FT_CLIENT_SECRET")
+        self.proxy_auth = os.environ.get("FT_AUTH_MODE") == "proxy"
         self._token = None
         self._token_exp = 0.0
 
     # ------------------------------------------------------------------ #
     def _auth_headers(self) -> dict:
         if not self._token or time.time() > self._token_exp - 60:
+            data = {"grant_type": "client_credentials", "scope": SCOPE}
+            if not self.proxy_auth:
+                data.update(client_id=self.client_id, client_secret=self.client_secret)
             resp = self.http.post(
                 TOKEN_URL,
                 params={"realm": "/partenaire"},
-                data={
-                    "grant_type": "client_credentials",
-                    "client_id": self.client_id,
-                    "client_secret": self.client_secret,
-                    "scope": SCOPE,
-                },
+                data=data,
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
             if resp.status_code != 200:
@@ -95,7 +96,7 @@ class FranceTravailCollector:
     # ------------------------------------------------------------------ #
     def collect(self) -> CollectResult:
         result = CollectResult(source_id=self.source_id)
-        if not (self.client_id and self.client_secret):
+        if not (self.client_id and self.client_secret) and not self.proxy_auth:
             result.errors.append("FT_CLIENT_ID / FT_CLIENT_SECRET non définis")
             return result
 
