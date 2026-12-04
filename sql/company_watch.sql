@@ -45,6 +45,7 @@ OPTIONS (description = "Référentiel des pays utilisé pour contrôler watched_
 CREATE TABLE IF NOT EXISTS `dev-ledeman.company_watch.watched_companies` (
   company_id            STRING    NOT NULL OPTIONS (description = "company_watch.company_id(name) : même clé que job_offers.companies"),
   name                  STRING    NOT NULL OPTIONS (description = "Nom de l'entreprise ou du cabinet"),
+  aliases               ARRAY<STRING>      OPTIONS (description = "Autres noms : sigle, nom commercial, enseignes"),
   country               STRING    NOT NULL OPTIONS (description = "Pays où se trouve l'entreprise (siège), code ISO alpha-2 -> countries.country_code"),
   city                  STRING             OPTIONS (description = "Ville du siège"),
   address               STRING             OPTIONS (description = "Adresse du siège"),
@@ -68,22 +69,37 @@ CREATE TABLE IF NOT EXISTS `dev-ledeman.company_watch.watched_companies` (
 CLUSTER BY country, company_id
 OPTIONS (description = "Entreprises et cabinets que l'on surveille ; le collecteur ATS lit cette table");
 
+ALTER TABLE `dev-ledeman.company_watch.watched_companies`
+  ADD COLUMN IF NOT EXISTS aliases ARRAY<STRING> OPTIONS (description = "Autres noms : sigle, nom commercial, enseignes");
+
+-- Correspondance identifiant d'offre -> entreprise surveillée (nom officiel + alias)
+CREATE OR REPLACE VIEW `dev-ledeman.company_watch.v_company_id_map`
+OPTIONS (description = "Tous les company_id (nom officiel et alias) rattachés à une entreprise surveillée")
+AS
+SELECT company_id AS watched_company_id, company_id AS match_company_id, name AS matched_name, FALSE AS is_alias
+FROM `dev-ledeman.company_watch.watched_companies`
+UNION DISTINCT
+SELECT w.company_id, `dev-ledeman.company_watch.company_id`(a), a, TRUE
+FROM `dev-ledeman.company_watch.watched_companies` w, UNNEST(w.aliases) a
+WHERE `dev-ledeman.company_watch.company_id`(a) IS NOT NULL;
+
 -- Vue : entreprises surveillées, nom du pays, contrôle du code pays et offres collectées
 CREATE OR REPLACE VIEW `dev-ledeman.company_watch.v_watched_companies`
 OPTIONS (description = "Entreprises surveillées avec pays, contrôle de saisie et statistiques d'offres")
 AS
 WITH offer_stats AS (
   SELECT
-    company_id,
-    COUNTIF(status = 'active')                                        AS active_offers,
-    COUNTIF(first_seen_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)) AS new_offers_30d,
-    COUNT(*)                                                          AS total_offers,
-    MAX(first_seen_at)                                                AS last_new_offer_at
-  FROM `dev-ledeman.job_offers.offers`
-  GROUP BY company_id
+    m.watched_company_id                                              AS company_id,
+    COUNT(DISTINCT IF(o.status = 'active', o.offer_id, NULL))         AS active_offers,
+    COUNT(DISTINCT IF(o.first_seen_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY), o.offer_id, NULL)) AS new_offers_30d,
+    COUNT(DISTINCT o.offer_id)                                        AS total_offers,
+    MAX(o.first_seen_at)                                              AS last_new_offer_at
+  FROM `dev-ledeman.job_offers.offers` o
+  JOIN `dev-ledeman.company_watch.v_company_id_map` m ON m.match_company_id = o.company_id
+  GROUP BY 1
 )
 SELECT
-  w.company_id, w.name, w.country,
+  w.company_id, w.name, w.aliases, w.country,
   c.name_fr                         AS country_name,
   c.continent,
   c.is_eu,
@@ -112,9 +128,12 @@ SELECT
   o.city                AS offer_city,
   o.country             AS offer_country,
   o.salary_min, o.salary_max, o.salary_currency, o.salary_period,
-  o.status, o.url, o.published_at, o.first_seen_at, o.last_seen_at
+  o.status, o.url, o.published_at, o.first_seen_at, o.last_seen_at,
+  o.company_name_raw    AS offer_company_name,
+  m.is_alias            AS matched_by_alias
 FROM `dev-ledeman.company_watch.watched_companies` w
-JOIN `dev-ledeman.job_offers.offers` o USING (company_id)
+JOIN `dev-ledeman.company_watch.v_company_id_map` m ON m.watched_company_id = w.company_id
+JOIN `dev-ledeman.job_offers.offers` o ON o.company_id = m.match_company_id
 LEFT JOIN `dev-ledeman.company_watch.countries` c ON c.country_code = UPPER(w.country)
 WHERE w.is_active;
 

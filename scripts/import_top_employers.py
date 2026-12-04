@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -49,12 +50,12 @@ session.headers["User-Agent"] = "job-offers-collector/1.0"
 
 
 def get(params: dict) -> dict:
-    for attempt in range(8):
+    for attempt in range(10):
         try:
             resp = session.get(API, params=params, timeout=30)
             if resp.status_code == 200:
                 return resp.json()
-            wait = 2 ** min(attempt, 4)
+            wait = 2 ** min(attempt, 6)
             print(f"  HTTP {resp.status_code}, nouvel essai dans {wait}s", file=sys.stderr)
         except (requests.RequestException, ValueError) as exc:
             wait = 2 ** min(attempt, 4)
@@ -82,7 +83,21 @@ def keep(r: dict) -> bool:
     )
 
 
+CACHE_DIR = Path(os.environ.get("REGISTRY_CACHE", "/tmp/registry_cache"))
+
+
 def fetch_band(code: str) -> list[dict]:
+    """Toutes les entités actives d'une tranche (cache local de 24 h pour ménager l'API)."""
+    cache = CACHE_DIR / f"band_{code}.json"
+    if cache.exists() and time.time() - cache.stat().st_mtime < 86400:
+        return json.loads(cache.read_text(encoding="utf-8"))
+    rows = _fetch_band(code)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    return rows
+
+
+def _fetch_band(code: str) -> list[dict]:
     rows, page = [], 1
     while True:
         d = get({"tranche_effectif_salarie": code, "etat_administratif": "A",
