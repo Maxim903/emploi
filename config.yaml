@@ -52,6 +52,10 @@ adzuna:
 # source   : career_sites (entreprise) ou agencies (cabinet de recrutement)
 ats:
   enabled: true
+  # Entreprises surveillées gérées dans BigQuery (lignes actives avec ats_provider renseigné)
+  boards_table: dev-ledeman.company_watch.watched_companies
+  location: EU
+  # Tableaux supplémentaires déclarés ici (facultatif) :
   boards:
     # Exemples à remplacer par les entreprises qui vous intéressent :
     # - { provider: lever,           id: mistral,       company: "Mistral AI",  source: career_sites, region: eu }

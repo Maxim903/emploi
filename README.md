@@ -22,6 +22,38 @@ WHERE source_id = 'google_jobs'
 GROUP BY 1 ORDER BY 2 DESC;
 ```
 
+## Entreprises surveillées (`dev-ledeman.company_watch`)
+
+| Objet | Rôle |
+|---|---|
+| `watched_companies` | entreprises et cabinets suivis : **pays du siège (`country`, ISO alpha-2, obligatoire)**, ville, site, page carrières, ATS, priorité, étiquettes |
+| `countries` | référentiel de 70 pays (nom français/anglais, continent, membre UE) |
+| `v_watched_companies` | entreprises + nom du pays + `country_is_valid` + nombre d'offres actives / nouvelles sur 30 jours |
+| `v_watched_offers` | toutes les offres des entreprises surveillées, toutes sources confondues |
+| `company_id(name)` | fonction SQL : même identifiant que le collecteur, ce qui relie entreprise et offres |
+
+Ajouter une entreprise :
+
+```sql
+INSERT INTO `dev-ledeman.company_watch.watched_companies`
+  (company_id, name, country, city, website, careers_url,
+   is_recruitment_agency, ats_provider, ats_board_id, priority, tags, is_active)
+VALUES
+  (`dev-ledeman.company_watch.company_id`('Datadog'), 'Datadog', 'US', 'New York',
+   'https://www.datadoghq.com', 'https://careers.datadoghq.com',
+   FALSE, 'greenhouse', 'datadog', 2, ['concurrent'], TRUE);
+```
+
+Les lignes actives avec `ats_provider` et `ats_board_id` sont lues automatiquement par le
+collecteur `ats`. Sans ATS, l'entreprise reste suivie via ses offres trouvées sur France Travail,
+Google Jobs et Adzuna (jointure par `company_id`).
+
+Contrôler les codes pays saisis :
+
+```sql
+SELECT name, country FROM `dev-ledeman.company_watch.v_watched_companies` WHERE NOT country_is_valid;
+```
+
 ## Obtenir les clés
 
 - **France Travail** (gratuit) : créer un compte sur https://francetravail.io, puis
@@ -85,6 +117,7 @@ collector/
   bq.py                écriture BigQuery (staging + MERGE)
   sources/             un module par collecteur
 config.yaml            recherches et entreprises suivies
-sql/schema.sql         création du dataset (peut être relancé sans risque)
+sql/schema.sql         création du dataset job_offers (peut être relancé sans risque)
+sql/company_watch.sql  création du dataset company_watch (peut être relancé sans risque)
 tests/
 ```

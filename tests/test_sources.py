@@ -200,3 +200,10 @@ def test_ats_smartrecruiters_recruitee_workable():
         "locations": [{"countryCode": "FR", "city": "Lille"}]}).finalize()
     assert wk.external_id == "wk-acme-AB12" and wk.remote_policy == "full_remote"
     assert wk.country == "FR" and wk.contract_type == "CDI"
+
+
+def test_ats_board_country_is_fallback():
+    board = {**BOARD, "country": "BE"}
+    o = ATSCollector({}).parse_greenhouse(board, {"id": 1, "title": "Juriste", "absolute_url": "u",
+                                                  "location": {"name": "Bruxelles"}}).finalize()
+    assert o.country == "BE" and o.city == "Bruxelles"

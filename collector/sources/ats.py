@@ -37,8 +37,30 @@ class ATSCollector:
         self.http = http or Http(min_interval=0.5)
 
     # ------------------------------------------------------------------ #
+    def load_boards(self) -> list[dict]:
+        """Tableaux à lire : config.yaml + table BigQuery des entreprises surveillées."""
+        boards = list(self.config.get("boards") or [])
+        table = self.config.get("boards_table")
+        if table:
+            from google.cloud import bigquery
+            client = bigquery.Client(project=table.split(".")[0], location=self.config.get("location", "EU"))
+            sql = f"""
+                SELECT name, country, website, is_recruitment_agency, ats_provider, ats_board_id, ats_region
+                FROM `{table}`
+                WHERE is_active AND ats_provider IS NOT NULL AND ats_board_id IS NOT NULL
+                ORDER BY IFNULL(priority, 9), name"""
+            for r in client.query(sql).result():
+                boards.append({
+                    "provider": r.ats_provider, "id": r.ats_board_id, "company": r.name,
+                    "country": (r.country or "").upper() or None, "website": r.website,
+                    "region": r.ats_region, "is_agency": r.is_recruitment_agency,
+                    "source": "agencies" if r.is_recruitment_agency else "career_sites",
+                })
+            log.info("%s tableaux lus depuis %s", len(boards), table)
+        return boards
+
     def collect(self) -> list[CollectResult]:
-        boards = self.config.get("boards") or []
+        boards = self.load_boards()
         by_source: dict[str, CollectResult] = {}
         for board in boards:
             source_id = board.get("source", "career_sites")
