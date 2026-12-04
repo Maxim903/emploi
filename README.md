@@ -48,6 +48,13 @@ Les lignes actives avec `ats_provider` et `ats_board_id` sont lues automatiqueme
 collecteur `ats`. Sans ATS, l'entreprise reste suivie via ses offres trouvées sur France Travail,
 Google Jobs et Adzuna (jointure par `company_id`).
 
+Importer les plus gros employeurs français (registre officiel SIRENE / RNE) :
+
+```bash
+python scripts/import_top_employers.py --limit 500 --dry-run   # aperçu dans data/top_employers_fr.jsonl
+python scripts/import_top_employers.py --limit 500             # ajoute ceux qui manquent
+```
+
 Contrôler les codes pays saisis :
 
 ```sql
@@ -119,5 +126,7 @@ collector/
 config.yaml            recherches et entreprises suivies
 sql/schema.sql         création du dataset job_offers (peut être relancé sans risque)
 sql/company_watch.sql  création du dataset company_watch (peut être relancé sans risque)
+scripts/               import des plus gros employeurs français
+data/                  dernière liste importée
 tests/
 ```
