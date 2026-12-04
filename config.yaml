@@ -1,0 +1,69 @@
+# Configuration de la collecte d'offres d'emploi
+# Les clés d'API se passent en variables d'environnement, jamais dans ce fichier.
+
+bigquery:
+  project: dev-ledeman
+  dataset: job_offers
+  location: EU
+
+# --- France Travail (FT_CLIENT_ID, FT_CLIENT_SECRET) -------------------------
+# Paramètres : https://francetravail.io/data/api/offres-emploi (motsCles, departement,
+# region, commune, distance, typeContrat, codeROME, publieeDepuis, ...)
+# Sans filtre de date, chaque recherche relit toutes les offres en ligne : les offres
+# disparues sont alors marquées 'removed'. Limite API : 3 150 offres par recherche.
+france_travail:
+  enabled: true
+  searches:
+    - motsCles: juriste
+    - motsCles: avocat
+    - motsCles: paralegal
+    - motsCles: compliance
+    - codeROME: K1903        # Défense et conseil juridique
+  # default_params:
+  #   publieeDepuis: 7       # 1, 3, 7, 14 ou 31 jours
+
+# --- Google Jobs via SerpApi (SERPAPI_KEY) -----------------------------------
+# 1 page = 1 recherche facturée (10 offres). Google Jobs agrège LinkedIn, Indeed,
+# Welcome to the Jungle, HelloWork, APEC, sites carrières...
+google_jobs:
+  enabled: true
+  max_pages: 3
+  country: FR
+  searches:
+    - { q: "juriste", location: "France" }
+    - { q: "avocat collaborateur", location: "Paris, Île-de-France, France" }
+
+# --- Adzuna (ADZUNA_APP_ID, ADZUNA_APP_KEY) ----------------------------------
+# Paramètres : what, where, distance, max_days_old, category, salary_min, permanent...
+adzuna:
+  enabled: true
+  country: fr
+  max_pages: 5
+  results_per_page: 50
+  searches:
+    - { what: "juriste" }
+    - { what: "avocat" }
+  default_params:
+    max_days_old: 30
+
+# --- Sites carrières (ATS publics, sans clé) ----------------------------------
+# provider : greenhouse | lever | smartrecruiters | recruitee | workable
+# id       : identifiant visible dans l'URL de la page carrières
+# source   : career_sites (entreprise) ou agencies (cabinet de recrutement)
+ats:
+  enabled: true
+  boards:
+    # Exemples à remplacer par les entreprises qui vous intéressent :
+    # - { provider: lever,           id: mistral,       company: "Mistral AI",  source: career_sites, region: eu }
+    # - { provider: greenhouse,      id: datadog,       company: "Datadog",     source: career_sites }
+    # - { provider: smartrecruiters, id: ubisoft2,      company: "Ubisoft",     source: career_sites }
+    # - { provider: recruitee,       id: moncabinet,    company: "Mon Cabinet", source: agencies }
+    # - { provider: workable,        id: monentreprise, company: "Mon Entreprise", source: career_sites }
+
+# Jours sans être revue avant qu'une offre soit marquée 'expired' (commande expire)
+expire_after_days:
+  france_travail: 45
+  google_jobs: 21
+  adzuna: 30
+  career_sites: 60
+  agencies: 60

@@ -1,0 +1,251 @@
+"""Collecteur des sites carrières d'entreprises et de cabinets.
+
+La plupart des pages « Carrières » reposent sur un ATS (logiciel de recrutement)
+qui expose un flux JSON public, conçu pour être intégré ailleurs :
+
+  greenhouse      https://boards-api.greenhouse.io/v1/boards/{id}/jobs?content=true
+  lever           https://api.lever.co/v0/postings/{id}?mode=json   (region: eu -> api.eu.lever.co)
+  smartrecruiters https://api.smartrecruiters.com/v1/companies/{id}/postings
+  recruitee       https://{id}.recruitee.com/api/offers/
+  workable        https://apply.workable.com/api/v1/widget/accounts/{id}?details=true
+
+Pour trouver l'{id} : ouvrir la page carrières de l'entreprise et regarder l'URL
+des offres (ex. jobs.lever.co/<id>/..., boards.greenhouse.io/<id>/...).
+
+Chaque tableau d'offres est lu en entier : une offre qui disparaît est marquée 'removed'.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+from .. import normalize as nz
+from ..http import Http
+from ..models import CollectResult, Offer
+
+log = logging.getLogger(__name__)
+
+
+def _loc_parts(text: str | None):
+    parts = [p.strip() for p in (text or "").split(",") if p.strip()]
+    city = parts[0] if parts else None
+    country = nz.country_code(parts[-1]) if len(parts) > 1 else None
+    return city, country
+
+
+class ATSCollector:
+    def __init__(self, config: dict, http: Http | None = None):
+        self.config = config or {}
+        self.http = http or Http(min_interval=0.5)
+
+    # ------------------------------------------------------------------ #
+    def collect(self) -> list[CollectResult]:
+        boards = self.config.get("boards") or []
+        by_source: dict[str, CollectResult] = {}
+        for board in boards:
+            source_id = board.get("source", "career_sites")
+            res = by_source.setdefault(source_id, CollectResult(source_id=source_id))
+            label = f"{board['provider']}:{board['id']}"
+            res.queries.append(label)
+            res.query_params.setdefault("boards", []).append(board)
+            try:
+                offers = list(self.fetch_board(board))
+            except Exception as exc:
+                log.exception("Tableau %s en échec", label)
+                res.errors.append(f"{label}: {exc}")
+                continue
+            log.info("%s (%s) : %s offres", board.get("company"), label, len(offers))
+            res.offers.extend(offers)
+            cid = nz.company_id_for(board.get("company"))
+            if cid:
+                res.complete_company_ids.append(cid)
+        now = datetime.now(timezone.utc)
+        for res in by_source.values():
+            res.finished_at = now
+        return list(by_source.values())
+
+    def fetch_board(self, board: dict):
+        provider = board["provider"].lower()
+        fetch = getattr(self, f"_fetch_{provider}", None)
+        if not fetch:
+            raise ValueError(f"ATS inconnu : {provider}")
+        for offer in fetch(board):
+            yield offer.finalize()
+
+    def _json(self, url: str, **kwargs):
+        resp = self.http.get(url, **kwargs)
+        if resp.status_code != 200:
+            raise RuntimeError(f"HTTP {resp.status_code} sur {url}")
+        return resp.json()
+
+    def _base(self, board: dict, **fields) -> Offer:
+        return Offer(
+            source_id=board.get("source", "career_sites"),
+            company_name=board.get("company"),
+            company_website=board.get("website"),
+            company_is_agency=board.get("is_agency", board.get("source") == "agencies"),
+            **fields,
+        )
+
+    # ------------------------------------------------------------------ #
+    def _fetch_greenhouse(self, board):
+        data = self._json(f"https://boards-api.greenhouse.io/v1/boards/{board['id']}/jobs", params={"content": "true"})
+        for job in data.get("jobs", []):
+            yield self.parse_greenhouse(board, job)
+
+    def parse_greenhouse(self, board, job) -> Offer:
+        loc = (job.get("location") or {}).get("name")
+        city, country = _loc_parts(loc)
+        meta = " ".join(str(m.get("value")) for m in job.get("metadata") or [] if m.get("value"))
+        return self._base(
+            board,
+            external_id=f"gh-{board['id']}-{job['id']}",
+            url=job.get("absolute_url") or "",
+            title=job.get("title") or "",
+            description=nz.strip_html(job.get("content")),
+            contract_type=nz.classify_contract(meta),
+            location_raw=loc, city=city, country=country or board.get("country"),
+            published_at=nz.parse_datetime(job.get("first_published") or job.get("updated_at")),
+            raw=job,
+        )
+
+    def _fetch_lever(self, board):
+        host = "api.eu.lever.co" if board.get("region") == "eu" else "api.lever.co"
+        data = self._json(f"https://{host}/v0/postings/{board['id']}", params={"mode": "json"})
+        for job in data:
+            yield self.parse_lever(board, job)
+
+    def parse_lever(self, board, job) -> Offer:
+        cat = job.get("categories") or {}
+        loc = cat.get("location")
+        city, country = _loc_parts(loc)
+        lists = "\n\n".join(
+            f"{x.get('text', '')}\n{nz.strip_html(x.get('content')) or ''}" for x in job.get("lists") or [])
+        desc = "\n\n".join(x for x in (job.get("descriptionPlain"), lists, job.get("additionalPlain")) if x)
+        sal = job.get("salaryRange") or {}
+        period = {"per-year-salary": "year", "per-month-salary": "month",
+                  "per-hour-wage": "hour", "per-day-wage": "day"}.get(sal.get("interval"))
+        remote = {"remote": "full_remote", "hybrid": "hybrid", "onsite": "on_site",
+                  "on-site": "on_site"}.get((job.get("workplaceType") or "").lower())
+        return self._base(
+            board,
+            external_id=f"lv-{board['id']}-{job['id']}",
+            url=job.get("hostedUrl") or "",
+            apply_url=job.get("applyUrl"),
+            title=job.get("text") or "",
+            description=desc or None,
+            contract_type=nz.classify_contract(cat.get("commitment")),
+            work_time=nz.classify_work_time(cat.get("commitment")),
+            remote_policy=remote,
+            location_raw=loc, city=city,
+            country=(job.get("country") or country or board.get("country")),
+            salary_min=sal.get("min"), salary_max=sal.get("max"),
+            salary_currency=sal.get("currency"), salary_period=period,
+            published_at=nz.parse_datetime(job.get("createdAt")),
+            raw=job,
+        )
+
+    def _fetch_smartrecruiters(self, board):
+        offset = 0
+        while True:
+            data = self._json(f"https://api.smartrecruiters.com/v1/companies/{board['id']}/postings",
+                              params={"limit": 100, "offset": offset})
+            content = data.get("content", [])
+            for job in content:
+                yield self.parse_smartrecruiters(board, job)
+            offset += len(content)
+            if not content or offset >= int(data.get("totalFound", 0)):
+                break
+
+    def parse_smartrecruiters(self, board, job) -> Offer:
+        loc = job.get("location") or {}
+        remote = "full_remote" if loc.get("remote") else "hybrid" if loc.get("hybrid") else None
+        emp = (job.get("typeOfEmployment") or {}).get("label")
+        return self._base(
+            board,
+            external_id=f"sr-{board['id']}-{job['id']}",
+            url=f"https://jobs.smartrecruiters.com/{board['id']}/{job['id']}",
+            title=job.get("name") or "",
+            contract_type=nz.classify_contract(emp, job.get("name")),
+            work_time=nz.classify_work_time(emp),
+            remote_policy=remote,
+            location_raw=loc.get("fullLocation") or ", ".join(
+                x for x in (loc.get("city"), loc.get("region"), loc.get("country")) if x),
+            city=loc.get("city"), postal_code=loc.get("postalCode"),
+            country=(loc.get("country") or "").upper() or board.get("country"),
+            published_at=nz.parse_datetime(job.get("releasedDate")),
+            raw=job,
+        )
+
+    def _fetch_recruitee(self, board):
+        data = self._json(f"https://{board['id']}.recruitee.com/api/offers/")
+        for job in data.get("offers", []):
+            yield self.parse_recruitee(board, job)
+
+    def parse_recruitee(self, board, job) -> Offer:
+        code = (job.get("employment_type_code") or "").lower()
+        contract = None
+        for key, label in (("intern", "stage"), ("apprentic", "alternance"), ("trainee", "alternance"),
+                           ("freelance", "freelance"), ("contract", "freelance"),
+                           ("fixed_term", "CDD"), ("temporary", "CDD"), ("permanent", "CDI")):
+            if key in code:
+                contract = label
+                break
+        remote = ("full_remote" if job.get("remote") and not job.get("on_site")
+                  else "hybrid" if job.get("hybrid") else "on_site" if job.get("on_site") else None)
+        sal = job.get("salary") or {}
+        desc = "\n\n".join(x for x in (nz.strip_html(job.get("description")),
+                                       nz.strip_html(job.get("requirements"))) if x)
+        return self._base(
+            board,
+            external_id=f"rc-{board['id']}-{job['id']}",
+            url=job.get("careers_url") or "",
+            apply_url=job.get("careers_apply_url"),
+            title=job.get("title") or "",
+            description=desc or None,
+            contract_type=contract,
+            work_time="part_time" if code.startswith("parttime") else "full_time" if code.startswith("fulltime") else None,
+            remote_policy=remote,
+            location_raw=job.get("location"), city=job.get("city"),
+            postal_code=job.get("postal_code"), region=job.get("state_name"),
+            country=(job.get("country_code") or board.get("country")),
+            salary_min=_num(sal.get("min")), salary_max=_num(sal.get("max")),
+            salary_currency=sal.get("currency"), salary_period=sal.get("period"),
+            published_at=nz.parse_datetime(job.get("published_at") or job.get("created_at")),
+            raw=job,
+        )
+
+    def _fetch_workable(self, board):
+        data = self._json(f"https://apply.workable.com/api/v1/widget/accounts/{board['id']}",
+                          params={"details": "true"})
+        for job in data.get("jobs", []):
+            yield self.parse_workable(board, job)
+
+    def parse_workable(self, board, job) -> Offer:
+        locs = job.get("locations") or [{}]
+        loc = locs[0]
+        return self._base(
+            board,
+            external_id=f"wk-{board['id']}-{job.get('shortcode')}",
+            url=job.get("url") or job.get("shortlink") or "",
+            apply_url=job.get("application_url"),
+            title=job.get("title") or "",
+            description=nz.strip_html(job.get("description")),
+            contract_type=nz.classify_contract(job.get("employment_type")),
+            work_time=nz.classify_work_time(job.get("employment_type")),
+            remote_policy="full_remote" if job.get("telecommuting") else None,
+            location_raw=", ".join(x for x in (job.get("city"), job.get("state"), job.get("country")) if x) or None,
+            city=job.get("city") or loc.get("city"),
+            region=job.get("state") or loc.get("region"),
+            country=loc.get("countryCode") or nz.country_code(job.get("country")) or board.get("country"),
+            education_level=job.get("education") or None,
+            published_at=nz.parse_datetime(job.get("published_on") or job.get("created_at")),
+            raw=job,
+        )
+
+
+def _num(v):
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
