@@ -46,7 +46,7 @@ class GoogleJobsCollector:
     def collect(self) -> CollectResult:
         result = CollectResult(source_id=self.source_id)
         if not self.api_key:
-            result.errors.append("SERPAPI_KEY non défini")
+            result.skipped = "SERPAPI_KEY non défini"
             return result
 
         max_pages = int(self.config.get("max_pages", 3))

@@ -45,6 +45,9 @@ def run(args, cfg) -> int:
         res = COLLECTORS[name](cfg.get(name, {})).collect()
         results: list[CollectResult] = res if isinstance(res, list) else [res]
         for r in results:
+            if r.skipped:
+                log.warning("[%s] ignoré : %s", r.source_id, r.skipped)
+                continue
             for err in r.errors:
                 log.error("[%s] %s", r.source_id, err)
             if r.status == "failed":
@@ -75,7 +78,8 @@ def expire(args, cfg) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="collector", description="Collecte d'offres d'emploi vers BigQuery")
-    parser.add_argument("command", choices=["run", "expire"], nargs="?", default="run")
+    parser.add_argument("command", choices=["run", "expire", "daily"], nargs="?", default="run",
+                        help="daily = run puis expire (exécution planifiée)")
     parser.add_argument("--config", default=str(Path(__file__).resolve().parent.parent / "config.yaml"))
     parser.add_argument("--source", action="append",
                         help="Collecteur à lancer (france_travail, google_jobs, adzuna, ats). Répétable.")
@@ -87,7 +91,14 @@ def main(argv=None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config(args.config)
-    return run(args, cfg) if args.command == "run" else expire(args, cfg)
+    if args.command == "run":
+        return run(args, cfg)
+    if args.command == "expire":
+        return expire(args, cfg)
+    code = run(args, cfg)
+    if not args.dry_run:
+        expire(args, cfg)
+    return code
 
 
 if __name__ == "__main__":

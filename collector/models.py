@@ -175,6 +175,7 @@ class CollectResult:
     complete_all: bool = False
     complete_company_ids: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    skipped: Optional[str] = None  # raison : source non configurée (clés absentes)
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     finished_at: Optional[datetime] = None
 

@@ -97,7 +97,7 @@ class FranceTravailCollector:
     def collect(self) -> CollectResult:
         result = CollectResult(source_id=self.source_id)
         if not (self.client_id and self.client_secret) and not self.proxy_auth:
-            result.errors.append("FT_CLIENT_ID / FT_CLIENT_SECRET non définis")
+            result.skipped = "FT_CLIENT_ID / FT_CLIENT_SECRET non définis"
             return result
 
         searches = self.config.get("searches") or [{}]

@@ -104,7 +104,7 @@ def test_france_travail_truncated_and_date_filter(monkeypatch):
 def test_france_travail_missing_credentials(monkeypatch):
     monkeypatch.delenv("FT_CLIENT_ID", raising=False)
     res = FranceTravailCollector({}).collect()
-    assert res.status == "failed" and "FT_CLIENT_ID" in res.errors[0]
+    assert res.skipped and "FT_CLIENT_ID" in res.skipped and not res.offers
 
 
 def test_google_jobs_parse():

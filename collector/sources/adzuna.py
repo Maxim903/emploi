@@ -32,7 +32,7 @@ class AdzunaCollector:
     def collect(self) -> CollectResult:
         result = CollectResult(source_id=self.source_id)
         if not (self.app_id and self.app_key):
-            result.errors.append("ADZUNA_APP_ID / ADZUNA_APP_KEY non définis")
+            result.skipped = "ADZUNA_APP_ID / ADZUNA_APP_KEY non définis"
             return result
 
         country = self.config.get("country", "fr").lower()
