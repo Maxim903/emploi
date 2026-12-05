@@ -138,17 +138,14 @@ Les sources sans clé sont ignorées. Créez les secrets dans la console Google 
 | `adzuna-app-id`, `adzuna-app-key` | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` |
 | `serpapi-key` | `SERPAPI_KEY` |
 
-Puis donnez l'accès au compte de service et branchez-les sur la tâche (exemple France Travail) :
+Puis lancez `scripts/connect_secrets.sh` : il repère les secrets présents (sans lire leur valeur),
+donne au compte de service `job-collector` le rôle `secretmanager.secretAccessor` sur chacun et les branche
+sur la tâche Cloud Run. Les secrets absents sont ignorés ; relancez-le après en avoir ajouté un.
 
-```bash
-for s in ft-client-id ft-client-secret; do
-  gcloud secrets add-iam-policy-binding $s --project dev-ledeman \
-    --member serviceAccount:job-collector@dev-ledeman.iam.gserviceaccount.com \
-    --role roles/secretmanager.secretAccessor
-done
-gcloud run jobs update job-collector --region europe-west1 --project dev-ledeman \
-  --update-secrets FT_CLIENT_ID=ft-client-id:latest,FT_CLIENT_SECRET=ft-client-secret:latest
-```
+## Tableau de bord
+
+Tableau de bord en direct (requêtes BigQuery exécutées avec l'accès de chaque lecteur) :
+https://claude.ai/artifact/1fWSm2EYXn9UBjcpK7Fn4W
 
 ## Tests
 
