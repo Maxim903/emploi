@@ -41,8 +41,8 @@ class FranceTravailCollector:
     def __init__(self, config: dict, http: Http | None = None):
         self.config = config or {}
         self.http = http or Http(min_interval=0.12)  # limite API : 10 appels/s
-        self.client_id = os.environ.get("FT_CLIENT_ID")
-        self.client_secret = os.environ.get("FT_CLIENT_SECRET")
+        self.client_id = (os.environ.get("FT_CLIENT_ID") or "").strip() or None
+        self.client_secret = (os.environ.get("FT_CLIENT_SECRET") or "").strip() or None
         self.proxy_auth = os.environ.get("FT_AUTH_MODE") == "proxy"
         self._token = None
         self._token_exp = 0.0

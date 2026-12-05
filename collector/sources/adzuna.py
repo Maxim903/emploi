@@ -26,8 +26,8 @@ class AdzunaCollector:
     def __init__(self, config: dict, http: Http | None = None):
         self.config = config or {}
         self.http = http or Http(min_interval=1.0)
-        self.app_id = os.environ.get("ADZUNA_APP_ID")
-        self.app_key = os.environ.get("ADZUNA_APP_KEY")
+        self.app_id = (os.environ.get("ADZUNA_APP_ID") or "").strip() or None
+        self.app_key = (os.environ.get("ADZUNA_APP_KEY") or "").strip() or None
 
     def collect(self) -> CollectResult:
         result = CollectResult(source_id=self.source_id)
