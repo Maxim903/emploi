@@ -96,9 +96,10 @@ class Offer:
 
     @property
     def content_hash(self) -> str:
+        # Contenu publié uniquement : un meilleur classement n'est pas une modification de l'offre
         return nz.sha(
             self.title, self.description, self.salary_raw, self.salary_min, self.salary_max,
-            self.contract_type, self.location_raw, self.remote_policy,
+            self.location_raw,
         )
 
     @property

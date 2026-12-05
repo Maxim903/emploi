@@ -17,6 +17,7 @@ Chaque tableau d'offres est lu en entier : une offre qui disparaît est marquée
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 
 from .. import normalize as nz
@@ -186,12 +187,20 @@ class ATSCollector:
         loc = job.get("location") or {}
         remote = "full_remote" if loc.get("remote") else "hybrid" if loc.get("hybrid") else None
         emp = (job.get("typeOfEmployment") or {}).get("label")
+        contract_field = next(
+            (f.get("valueLabel") for f in job.get("customField") or []
+             if re.search(r"contrat|contract", f.get("fieldLabel") or "", re.I)), None)
+        title = job.get("name") or ""
+        family = nz.classify_job_family(title) or SR_FUNCTIONS.get((job.get("function") or {}).get("label"))
+        seniority = nz.classify_seniority(title) or SR_LEVELS.get((job.get("experienceLevel") or {}).get("label"))
         return self._base(
             board,
             external_id=f"sr-{board['id']}-{job['id']}",
             url=f"https://jobs.smartrecruiters.com/{board['id']}/{job['id']}",
-            title=job.get("name") or "",
-            contract_type=nz.classify_contract(emp, job.get("name")),
+            title=title,
+            contract_type=nz.classify_contract(contract_field) or nz.classify_contract(title),
+            job_family=family,
+            seniority=seniority,
             work_time=nz.classify_work_time(emp),
             remote_policy=remote,
             location_raw=loc.get("fullLocation") or ", ".join(
@@ -267,6 +276,23 @@ class ATSCollector:
             published_at=nz.parse_datetime(job.get("published_on") or job.get("created_at")),
             raw=job,
         )
+
+
+SR_FUNCTIONS = {
+    "Engineering": "ingenierie", "Health Care Provider": "sante", "Sales": "commercial",
+    "Business Development": "commercial", "Consulting": "conseil_strategie",
+    "Information Technology": "informatique", "Human Resources": "rh", "Production": "industrie",
+    "Manufacturing": "industrie", "Supply Chain": "transport_logistique",
+    "Distribution": "transport_logistique", "Customer Service": "service_client",
+    "Marketing": "marketing", "Finance": "finance_comptabilite", "Accounting/Auditing": "finance_comptabilite",
+    "Legal": "juridique", "Project Management": "gestion_projet", "Administrative": "administratif",
+    "Research": "recherche", "Quality Assurance": "qualite", "Design": "design", "Art/Creative": "design",
+    "Education": "enseignement_formation", "Training": "enseignement_formation", "Purchasing": "achats",
+}
+SR_LEVELS = {
+    "Internship": "intern", "Entry Level": "junior", "Associate": "junior",
+    "Mid-Senior Level": "mid", "Director": "executive", "Executive": "executive",
+}
 
 
 def _num(v):

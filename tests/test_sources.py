@@ -207,3 +207,13 @@ def test_ats_board_country_is_fallback():
     o = ATSCollector({}).parse_greenhouse(board, {"id": 1, "title": "Juriste", "absolute_url": "u",
                                                   "location": {"name": "Bruxelles"}}).finalize()
     assert o.country == "BE" and o.city == "Bruxelles"
+
+
+def test_smartrecruiters_custom_fields():
+    o = ATSCollector({}).parse_smartrecruiters(BOARD, {
+        "id": "8", "name": "Ingénieur systèmes embarqués", "releasedDate": "2026-12-01T00:00:00.000Z",
+        "location": {"city": "Toulouse", "country": "fr"}, "typeOfEmployment": {"label": "Full-time"},
+        "function": {"label": "Engineering"}, "experienceLevel": {"label": "Entry Level"},
+        "customField": [{"fieldLabel": "Type de contrat", "valueLabel": "CDI"}]}).finalize()
+    assert o.contract_type == "CDI" and o.job_family == "ingenierie" and o.seniority == "junior"
+    assert o.work_time == "full_time"
