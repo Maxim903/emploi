@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 import requests
@@ -20,14 +21,16 @@ class Http:
         self.retries = retries
         self.timeout = timeout
         self._last = 0.0
+        self._lock = threading.Lock()
 
     def request(self, method: str, url: str, **kwargs) -> requests.Response:
         kwargs.setdefault("timeout", self.timeout)
         for attempt in range(self.retries + 1):
-            wait = self.min_interval - (time.monotonic() - self._last)
-            if wait > 0:
-                time.sleep(wait)
-            self._last = time.monotonic()
+            with self._lock:  # utilisable depuis plusieurs threads
+                wait = self.min_interval - (time.monotonic() - self._last)
+                if wait > 0:
+                    time.sleep(wait)
+                self._last = time.monotonic()
             try:
                 resp = self.session.request(method, url, **kwargs)
             except requests.RequestException as exc:

@@ -8,7 +8,7 @@ Collecte les offres d'emploi publiées sur le web et les centralise dans
 | `france_travail` | `france_travail` | API officielle Offres d'emploi v2 | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` |
 | `google_jobs` | `google_jobs` | SerpApi (Google n'a pas d'API Google Jobs) | `SERPAPI_KEY` |
 | `adzuna` | `adzuna` | API officielle Adzuna | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` |
-| `ats` | `career_sites`, `agencies` | flux JSON publics des logiciels de recrutement (Greenhouse, Lever, SmartRecruiters, Recruitee, Workable) | aucune |
+| `ats` | `career_sites`, `agencies` | flux JSON publics des logiciels de recrutement (Greenhouse, Lever, SmartRecruiters, Recruitee, Workable, Workday) | aucune |
 
 **LinkedIn, Indeed, Welcome to the Jungle, APEC, HelloWork** : pas de collecte directe,
 leurs conditions d'utilisation interdisent le scraping et ils n'ont pas d'API publique.
@@ -60,6 +60,15 @@ Contrôler les codes pays saisis :
 ```sql
 SELECT name, country FROM `dev-ledeman.company_watch.v_watched_companies` WHERE NOT country_is_valid;
 ```
+
+### Workday
+
+Le fournisseur `workday` est en place (`ats_provider = 'workday'`, `ats_board_id = 'tenant/site'`,
+`ats_region = 'wd3'`), avec filtre pays et fiches détaillées. **Il n'est activé pour aucune entreprise** :
+Workday protège ses pages par un défi anti-robots Cloudflare qui bloque les accès automatisés
+depuis les serveurs cloud (réponse 429 `cf-mitigated: challenge`). Ce défi n'est pas contourné.
+Les pages carrières Workday des groupes surveillés sont dans `watched_companies.careers_url` ;
+leurs offres restent couvertes par France Travail et Google Jobs.
 
 ## Obtenir les clés
 

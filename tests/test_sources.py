@@ -217,3 +217,56 @@ def test_smartrecruiters_custom_fields():
         "customField": [{"fieldLabel": "Type de contrat", "valueLabel": "CDI"}]}).finalize()
     assert o.contract_type == "CDI" and o.job_family == "ingenierie" and o.seniority == "junior"
     assert o.work_time == "full_time"
+
+
+WD_FACETS = [{"facetParameter": "locationMainGroup", "values": [
+    {"facetParameter": "locationCountry", "values": [
+        {"descriptor": "Allemagne", "id": "de1", "count": 5},
+        {"descriptor": "France", "id": "fr1", "count": 3}]}]}]
+
+
+class FakeWorkdayHttp:
+    """Simule l'API CXS de Workday : 3 offres en France sur 25 au total, fiches détaillées."""
+    def __init__(self):
+        self.payloads = []
+
+    def post(self, url, json=None, **kw):
+        self.payloads.append(dict(json))
+        fr = json["appliedFacets"] == {"locationCountry": ["fr1"]}
+        total = 3 if fr else 25
+        n = min(20, total - json["offset"])
+        posts = [{"title": f"Ingénieur {i} (H/F) - CDI", "externalPath": f"/job/Toulouse/Ingenieur_{i}",
+                  "locationsText": "Toulouse", "postedOn": "Posted 3 Days Ago", "bulletFields": [f"JR{i}"]}
+                 for i in range(json["offset"], json["offset"] + n)]
+        return FakeResponse(200, {"total": total, "jobPostings": posts, "facets": WD_FACETS})
+
+    def get(self, url, **kw):
+        return FakeResponse(200, {"jobPostingInfo": {
+            "title": "Ingénieur systèmes (H/F) - CDI", "jobDescription": "<p>Poste hybride à Toulouse</p>",
+            "location": "Toulouse", "country": {"descriptor": "France"}, "timeType": "Full time",
+            "remoteType": "Hybrid", "jobReqId": url.rsplit("_", 1)[-1], "startDate": "2026-12-01",
+            "externalUrl": "https://acme.wd3.myworkdayjobs.com/Careers" + url.split("/Careers", 1)[-1]}})
+
+
+def test_workday_country_filter_and_details():
+    http = FakeWorkdayHttp()
+    board = {"provider": "workday", "id": "acme/Careers", "region": "wd3", "company": "Acme",
+             "country": "FR", "source": "career_sites"}
+    offers = list(ATSCollector({}, http=http).fetch_board(board))
+    assert http.payloads[0]["appliedFacets"] == {}
+    assert http.payloads[1]["appliedFacets"] == {"locationCountry": ["fr1"]}
+    assert len(offers) == 3
+    o = offers[0]
+    assert o.external_id == "wd-acme/Careers-JR0" or o.external_id.startswith("wd-acme/Careers-")
+    assert o.country == "FR" and o.city == "Toulouse" and o.remote_policy == "hybrid"
+    assert o.contract_type == "CDI" and o.work_time == "full_time"
+    assert o.description == "Poste hybride à Toulouse" and o.published_at.day == 1
+
+
+def test_workday_without_country_facet_reads_everything():
+    http = FakeWorkdayHttp()
+    board = {"provider": "workday", "id": "acme/Careers", "region": "wd3", "company": "Acme",
+             "country": "JP", "details": False}
+    offers = list(ATSCollector({}, http=http).fetch_board(board))
+    assert len(offers) == 25 and [p["offset"] for p in http.payloads] == [0, 20]
+    assert offers[0].published_at is not None and offers[0].description is None

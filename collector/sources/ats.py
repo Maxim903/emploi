@@ -8,6 +8,9 @@ qui expose un flux JSON public, conçu pour être intégré ailleurs :
   smartrecruiters https://api.smartrecruiters.com/v1/companies/{id}/postings
   recruitee       https://{id}.recruitee.com/api/offers/
   workable        https://apply.workable.com/api/v1/widget/accounts/{id}?details=true
+  workday         https://{tenant}.{region}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs
+                  id = "{tenant}/{site}", region = "wd3", "wd5", "wd103"...
+                  (URL de la page carrières : https://{tenant}.{region}.myworkdayjobs.com/{site})
 
 Pour trouver l'{id} : ouvrir la page carrières de l'entreprise et regarder l'URL
 des offres (ex. jobs.lever.co/<id>/..., boards.greenhouse.io/<id>/...).
@@ -18,7 +21,10 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from .. import normalize as nz
 from ..http import Http
@@ -35,7 +41,18 @@ def _loc_parts(text: str | None):
 class ATSCollector:
     def __init__(self, config: dict, http: Http | None = None):
         self.config = config or {}
-        self.http = http or Http(min_interval=0.5)
+        self.http = http  # imposé (tests) ; sinon un client par hôte, avec sa propre cadence
+        self._hosts: dict[str, Http] = {}
+        self._hosts_lock = threading.Lock()
+
+    def _client(self, url: str) -> Http:
+        if self.http:
+            return self.http
+        host = urlparse(url).netloc
+        with self._hosts_lock:
+            if host not in self._hosts:
+                self._hosts[host] = Http(min_interval=float(self.config.get("min_interval", 0.3)))
+            return self._hosts[host]
 
     # ------------------------------------------------------------------ #
     def load_boards(self) -> list[dict]:
@@ -60,22 +77,30 @@ class ATSCollector:
             log.info("%s tableaux lus depuis %s", len(boards), table)
         return boards
 
+    def _run_board(self, board: dict):
+        label = f"{board['provider']}:{board['id']}"
+        try:
+            offers = list(self.fetch_board(board))
+        except Exception as exc:
+            log.exception("Tableau %s en échec", label)
+            return board, label, None, str(exc)
+        log.info("%s (%s) : %s offres", board.get("company"), label, len(offers))
+        return board, label, offers, None
+
     def collect(self) -> list[CollectResult]:
         boards = self.load_boards()
         by_source: dict[str, CollectResult] = {}
-        for board in boards:
+        workers = int(self.config.get("workers", 6))
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+            outcomes = list(pool.map(self._run_board, boards))
+        for board, label, offers, error in outcomes:
             source_id = board.get("source", "career_sites")
             res = by_source.setdefault(source_id, CollectResult(source_id=source_id))
-            label = f"{board['provider']}:{board['id']}"
             res.queries.append(label)
             res.query_params.setdefault("boards", []).append(board)
-            try:
-                offers = list(self.fetch_board(board))
-            except Exception as exc:
-                log.exception("Tableau %s en échec", label)
-                res.errors.append(f"{label}: {exc}")
+            if error is not None:
+                res.errors.append(f"{label}: {error}")
                 continue
-            log.info("%s (%s) : %s offres", board.get("company"), label, len(offers))
             res.offers.extend(offers)
             cid = nz.company_id_for(board.get("company"))
             if cid:
@@ -94,7 +119,7 @@ class ATSCollector:
             yield offer.finalize()
 
     def _json(self, url: str, **kwargs):
-        resp = self.http.get(url, **kwargs)
+        resp = self._client(url).get(url, **kwargs)
         if resp.status_code != 200:
             raise RuntimeError(f"HTTP {resp.status_code} sur {url}")
         return resp.json()
@@ -277,6 +302,83 @@ class ATSCollector:
             raw=job,
         )
 
+    def _fetch_workday(self, board):
+        tenant, site = board["id"].split("/", 1)
+        region = board.get("region") or "wd3"
+        base = f"https://{tenant}.{region}.myworkdayjobs.com"
+        api = f"{base}/wday/cxs/{tenant}/{site}"
+        client = self._client(base)
+        headers = {"Accept": "application/json", "Content-Type": "application/json", "Accept-Language": "fr-FR"}
+
+        def post(payload):
+            resp = client.post(f"{api}/jobs", json=payload, headers=headers)
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code} sur {api}/jobs")
+            return resp.json()
+
+        payload = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""}
+        first = post(payload)
+        country = board.get("country")
+        if country and board.get("country_filter", True):
+            found = _find_country_facet(first.get("facets"), COUNTRY_LABELS.get(country, {country.lower()}))
+            if found:
+                payload["appliedFacets"] = {found[0]: [found[1]]}
+                first = post(payload)
+            else:
+                log.warning("%s : pas de filtre pays %s, toutes les offres sont lues", board["id"], country)
+
+        total = int(first.get("total") or 0)
+        postings = list(first.get("jobPostings") or [])
+        max_jobs = int(board.get("max_jobs") or self.config.get("workday_max_jobs", 5000))
+        while len(postings) < min(total, max_jobs):
+            payload["offset"] = len(postings)
+            page = post(payload).get("jobPostings") or []
+            if not page:
+                break
+            postings.extend(page)
+
+        details = board.get("details", self.config.get("workday_details", True))
+        for p in postings[:max_jobs]:
+            info = {}
+            if details and p.get("externalPath"):
+                try:
+                    info = self._json(f"{api}{p['externalPath']}", headers=headers).get("jobPostingInfo") or {}
+                except Exception as exc:  # une fiche en échec n'arrête pas le tableau
+                    log.warning("Fiche Workday %s : %s", p.get("externalPath"), exc)
+            yield self.parse_workday(board, p, info, base, site)
+
+
+    def parse_workday(self, board, posting, info, base, site) -> Offer:
+        path = posting.get("externalPath") or ""
+        loc_text = info.get("location") or posting.get("locationsText")
+        city, country, remote = nz.parse_location(loc_text)
+        if re.match(r"^\d+\s+(locations|sites|emplacements)", (loc_text or "").lower()):
+            city = None
+        info_country = nz.country_code((info.get("country") or {}).get("descriptor"))
+        remote_type = (info.get("remoteType") or posting.get("remoteType") or "").lower()
+        remote_policy = ("full_remote" if "remote" in remote_type and "hybrid" not in remote_type
+                         else "hybrid" if "hybrid" in remote_type or "hybride" in remote_type
+                         else "on_site" if remote_type in ("on site", "on-site", "sur site") else None)
+        req_id = info.get("jobReqId") or next(iter(posting.get("bulletFields") or []), None)
+        title = info.get("title") or posting.get("title") or ""
+        time_type = info.get("timeType") or posting.get("timeType")
+        posted = nz.parse_datetime(info.get("startDate")) or nz.parse_relative_date(
+            re.sub(r"(?i)posted|publi[ée]e?", "", posting.get("postedOn") or ""))
+        return self._base(
+            board,
+            external_id=f"wd-{board['id']}-{req_id or path}",
+            url=info.get("externalUrl") or f"{base}/{site}{path}",
+            title=title,
+            description=nz.strip_html(info.get("jobDescription")),
+            contract_type=nz.classify_contract(title) or nz.classify_contract(time_type),
+            work_time=nz.classify_work_time(time_type),
+            remote_policy=remote_policy or ("full_remote" if remote else None),
+            location_raw=loc_text, city=city,
+            country=info_country or country or board.get("country"),
+            published_at=posted,
+            raw={"posting": posting, "info": info} if info else posting,
+        )
+
 
 SR_FUNCTIONS = {
     "Engineering": "ingenierie", "Health Care Provider": "sante", "Sales": "commercial",
@@ -293,6 +395,27 @@ SR_LEVELS = {
     "Internship": "intern", "Entry Level": "junior", "Associate": "junior",
     "Mid-Senior Level": "mid", "Director": "executive", "Executive": "executive",
 }
+
+
+# --------------------------------------------------------------------------- #
+# Workday
+# --------------------------------------------------------------------------- #
+COUNTRY_LABELS = {"FR": {"france"}, "BE": {"belgium", "belgique"}, "CH": {"switzerland", "suisse"},
+                  "LU": {"luxembourg"}, "DE": {"germany", "allemagne"}, "ES": {"spain", "espagne"},
+                  "GB": {"united kingdom", "royaume-uni"}, "US": {"united states", "united states of america"}}
+
+
+def _find_country_facet(facets, wanted: set[str]):
+    """Cherche (paramètre, id) du filtre pays, y compris dans les facettes imbriquées."""
+    for facet in facets or []:
+        param = facet.get("facetParameter") or ""
+        for value in facet.get("values") or []:
+            if "country" in param.lower() and (value.get("descriptor") or "").strip().lower() in wanted:
+                return param, value.get("id")
+            nested = _find_country_facet([value], wanted) if value.get("values") else None
+            if nested:
+                return nested
+    return None
 
 
 def _num(v):
