@@ -115,6 +115,41 @@ sans être revues (`expire_after_days`).
 `duplicate_group_id` regroupe la même offre vue sur plusieurs sources
 (entreprise + intitulé normalisé + ville).
 
+## Collecte quotidienne (Google Cloud)
+
+| Élément | Valeur |
+|---|---|
+| Tâche Cloud Run | `job-collector`, région `europe-west1`, commande `daily` (collecte puis expiration) |
+| Planification | Cloud Scheduler `job-collector-daily`, tous les jours à 6 h 47 (Europe/Paris) |
+| Compte de service | `job-collector@dev-ledeman.iam.gserviceaccount.com` : `bigquery.jobUser` (projet), écriture sur `job_offers`, lecture sur `company_watch`, `run.invoker` sur la tâche |
+| Journaux | Cloud Logging, et la table `job_offers.scrape_runs` |
+
+Redéployer après une modification du code : `./scripts/deploy.sh`.
+Lancer une collecte tout de suite : `gcloud run jobs execute job-collector --region europe-west1`.
+
+### Ajouter les clés d'API
+
+Les sources sans clé sont ignorées. Créez les secrets dans la console Google Cloud
+(Security → Secret Manager), pour que les valeurs ne passent ni par le terminal ni par un chat :
+
+| Secret | Variable |
+|---|---|
+| `ft-client-id`, `ft-client-secret` | `FT_CLIENT_ID`, `FT_CLIENT_SECRET` |
+| `adzuna-app-id`, `adzuna-app-key` | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` |
+| `serpapi-key` | `SERPAPI_KEY` |
+
+Puis donnez l'accès au compte de service et branchez-les sur la tâche (exemple France Travail) :
+
+```bash
+for s in ft-client-id ft-client-secret; do
+  gcloud secrets add-iam-policy-binding $s --project dev-ledeman \
+    --member serviceAccount:job-collector@dev-ledeman.iam.gserviceaccount.com \
+    --role roles/secretmanager.secretAccessor
+done
+gcloud run jobs update job-collector --region europe-west1 --project dev-ledeman \
+  --update-secrets FT_CLIENT_ID=ft-client-id:latest,FT_CLIENT_SECRET=ft-client-secret:latest
+```
+
 ## Tests
 
 ```bash
@@ -135,7 +170,7 @@ collector/
 config.yaml            recherches et entreprises suivies
 sql/schema.sql         création du dataset job_offers (peut être relancé sans risque)
 sql/company_watch.sql  création du dataset company_watch (peut être relancé sans risque)
-scripts/               import des plus gros employeurs français
+scripts/               import des employeurs, alias, recherche d'ATS, déploiement
 data/                  dernière liste importée
 tests/
 ```
